@@ -441,15 +441,8 @@ events.on('healthChanged', updateHud);
 events.on('gameEnded', ({ win, reason }) => {
   document.querySelector('.panel h1').textContent = win ? 'ПОБЕДА!' : 'ПОРАЖЕНИЕ';
   document.querySelector('.panel p').textContent = win ? 'Пост защищён. Все три волны уничтожены.' : reason;
-  startButton.classList.add('hidden');
-  let restartHint = document.querySelector('#restart-hint');
-  if (!restartHint) {
-    restartHint = document.createElement('p');
-    restartHint.id = 'restart-hint';
-    restartHint.textContent = 'Нажмите R, чтобы сыграть снова';
-    startButton.insertAdjacentElement('afterend', restartHint);
-  }
-  restartHint.classList.remove('hidden');
+  startButton.textContent = 'Нажмите R, чтобы играть снова';
+  startButton.disabled = true;
   overlay.classList.remove('hidden');
 });
 renderer.domElement.addEventListener('click', () => { if (running && !gameEnded) renderer.domElement.requestPointerLock?.(); });

@@ -20,6 +20,7 @@ canvas { display: block; }
 h1 { margin: 0 0 14px; font-size: clamp(26px, 5vw, 44px); letter-spacing: 3px; }
 .panel p { color: #cad3d6; margin: 0 0 28px; line-height: 1.5; }
 button { border: 0; padding: 14px 26px; background: #789b79; color: white; font-weight: bold; cursor: pointer; letter-spacing: 1px; }
-button:hover { background: #91b592; }
+button:enabled:hover { background: #91b592; }
+button:disabled { cursor: default; opacity: 1; }
 .panel small { display: block; margin-top: 18px; color: #879398; }
 @media (max-width: 600px) { .top-bar { padding: 12px; } .stat { width: 29vw; } #wave-counter { font-size: 14px; } #hint { white-space: nowrap; font-size: 10px; } }

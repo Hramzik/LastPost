@@ -3,10 +3,11 @@ import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.m
 const CONFIG = {
   arena: { size: 34, wallHeight: 2, wallThickness: .4, floorHeight: .25, limit: 15.2 },
   camera: { fov: 72, near: .1, far: 100, start: { x: 0, y: 1.65, z: 12 } },
-  player: { health: 100, speed: 7, height: 1.65, jumpSpeed: 7.5, gravity: 18 },
+  player: { health: 100, speed: 7, height: 1.65, radius: .35, jumpSpeed: 7.5, gravity: 18 },
   tower: { health: 300, keepOutRadius: 2.4, projectileHitY: 1.5, projectileHitRadius: 1.6 },
   weapon: { cooldown: 220, projectileColor: 0xfff0a0, projectileSpeed: 28, damage: 25, spawnOffset: .6 },
   enemyProjectiles: { color: 0xd71932, speed: 10, lifetime: 4, playerRange: 9, towerRange: 11, playerCooldown: 1.1, towerCooldown: 1.35 },
+  fastEnemy: { playerOrbitRadius: 4.5, towerOrbitRadius: 5.5, approachMargin: 1.5, jumpSpeed: 6.5, gravity: 18, jumpDelayMin: .8, jumpDelayMax: 1.8 },
   projectile: { radius: .12, segments: 8 },
   waves: { total: 3, spawnDelay: 500, spawnInterval: 420, nextWaveDelay: 1800, messageDuration: 2200 },
   graphics: { background: 0x9ca5a5, fogNear: 28, fogFar: 62, pixelRatio: 2, lightIntensity: 2.2, sunIntensity: 2.5 },
@@ -133,6 +134,11 @@ function spawnEnemy(typeName, position) {
   const type = enemyTypes[typeName];
   const target = enemies.length % 2 === 0 ? 'player' : 'tower';
   const group = new THREE.Group(); group.position.copy(position); group.userData = { typeName, type, target, health: type.hp, maxHealth: type.hp, attackTimer: 0 };
+  if (typeName === 'fast') {
+    group.userData.orbitSide = Math.random() < .5 ? -1 : 1;
+    group.userData.jumpVelocity = 0;
+    group.userData.jumpTimer = nextFastEnemyJumpDelay();
+  }
   const body = new THREE.Mesh(new THREE.BoxGeometry(...type.size), material(type.color)); body.position.y = type.size[1] / 2; body.castShadow = true; group.add(body);
   const eye = new THREE.Mesh(new THREE.BoxGeometry(type.size[0] * .32, type.size[1] * .18, .05), material(0xffc7a8)); eye.position.set(0, type.size[1] * .7, type.size[2] / 2 + .03); group.add(eye);
   group.userData.healthBar = addHealthBar(group, type.size[1] + .42); scene.add(group); enemies.push(group); return group;
@@ -223,14 +229,144 @@ function updateProjectiles(delta) {
     }
   });
 }
+function nextFastEnemyJumpDelay() {
+  return THREE.MathUtils.randFloat(CONFIG.fastEnemy.jumpDelayMin, CONFIG.fastEnemy.jumpDelayMax);
+}
+
+function movementHitsCover(position, dx, dz, radius, cover) {
+  const { width, depth } = cover.geometry.parameters;
+  let entry = 0;
+  let exit = 1;
+  // Clip the whole horizontal step against the expanded cover footprint.
+  for (const [offset, step, extent] of [
+    [position.x - cover.position.x, dx, width / 2 + radius],
+    [position.z - cover.position.z, dz, depth / 2 + radius]
+  ]) {
+    if (step === 0) {
+      if (Math.abs(offset) > extent) return false;
+      continue;
+    }
+    const near = (-extent - offset) / step;
+    const far = (extent - offset) / step;
+    entry = Math.max(entry, Math.min(near, far));
+    exit = Math.min(exit, Math.max(near, far));
+    if (entry > exit) return false;
+  }
+  return true;
+}
+
+function moveCharacter(position, dx, dz, radius) {
+  const stepSquared = dx * dx + dz * dz;
+  if (stepSquared === 0) return false;
+  const limit = Math.min(CONFIG.arena.limit, (CONFIG.arena.size - CONFIG.arena.wallThickness) / 2 - radius);
+  if (Math.abs(position.x + dx) > limit || Math.abs(position.z + dz) > limit) return false;
+
+  const tx = tower.position.x - position.x;
+  const tz = tower.position.z - position.z;
+  const progress = THREE.MathUtils.clamp((tx * dx + tz * dz) / stepSquared, 0, 1);
+  if (Math.hypot(tx - dx * progress, tz - dz * progress) <= CONFIG.tower.keepOutRadius + radius) return false;
+  if (obstacles.some(cover => movementHitsCover(position, dx, dz, radius, cover))) return false;
+
+  position.x += dx;
+  position.z += dz;
+  return true;
+}
+
+function moveEnemyAlong(enemy, heading, step) {
+  const [width, , depth] = enemy.userData.type.size;
+  const radius = Math.hypot(width, depth) / 2;
+  return moveCharacter(enemy.position, Math.cos(heading) * step, Math.sin(heading) * step, radius);
+}
+
+function moveEnemyAroundObstacle(enemy, heading, step, preferredSide = 1) {
+  for (let i = 1; i <= 6; i++) {
+    const turn = preferredSide * i * Math.PI / 6;
+    if (moveEnemyAlong(enemy, heading + turn, step)) return heading + turn;
+    if (moveEnemyAlong(enemy, heading - turn, step)) return heading - turn;
+  }
+  return null;
+}
+
+function updateFastEnemy(enemy, targetPosition, delta) {
+  const data = enemy.userData;
+  const config = CONFIG.fastEnemy;
+  const targetsPlayer = data.target === 'player';
+  const orbitRadius = targetsPlayer ? config.playerOrbitRadius : config.towerOrbitRadius;
+  const dx = targetPosition.x - enemy.position.x;
+  const dz = targetPosition.z - enemy.position.z;
+  const distance = Math.hypot(dx, dz);
+  const toward = Math.atan2(dz, dx);
+  const isOrbiting = distance <= orbitRadius + config.approachMargin;
+  const radial = THREE.MathUtils.clamp((distance - orbitRadius) / config.approachMargin, -1, 1);
+  const headingOffset = isOrbiting ? Math.atan2(1, radial) : 0;
+  const step = data.type.speed * delta;
+
+  const heading = toward + data.orbitSide * headingOffset;
+  if (!moveEnemyAlong(enemy, heading, step)) {
+    if (isOrbiting && moveEnemyAlong(enemy, toward - data.orbitSide * headingOffset, step)) {
+      data.orbitSide *= -1;
+    } else {
+      moveEnemyAroundObstacle(enemy, heading, step, data.orbitSide);
+    }
+  }
+
+  if (enemy.position.y === 0 && isOrbiting) {
+    data.jumpTimer -= delta;
+    if (data.jumpTimer <= 0) data.jumpVelocity = config.jumpSpeed;
+  }
+  if (enemy.position.y > 0 || data.jumpVelocity > 0) {
+    enemy.position.y = Math.max(0, enemy.position.y + data.jumpVelocity * delta);
+    data.jumpVelocity -= config.gravity * delta;
+    if (enemy.position.y === 0) {
+      data.jumpVelocity = 0;
+      data.jumpTimer = nextFastEnemyJumpDelay();
+    }
+  }
+
+  enemy.lookAt(targetPosition.x, enemy.position.y, targetPosition.z);
+  const aim = targetsPlayer ? targetPosition : targetPosition.clone().setY(CONFIG.tower.projectileHitY);
+  const range = targetsPlayer ? CONFIG.enemyProjectiles.playerRange : CONFIG.enemyProjectiles.towerRange;
+  if (enemy.position.distanceTo(aim) <= range) fireEnemyProjectile(enemy, aim, delta);
+}
+
+function fireEnemyProjectile(enemy, targetPosition, delta) {
+  const data = enemy.userData;
+  data.attackTimer -= delta;
+  if (data.attackTimer > 0) return;
+  data.attackTimer = data.target === 'player' ? CONFIG.enemyProjectiles.playerCooldown : CONFIG.enemyProjectiles.towerCooldown;
+  const origin = enemy.position.clone().setY(enemy.position.y + data.type.size[1] * .65);
+  createProjectile(origin, targetPosition.clone().sub(origin), CONFIG.enemyProjectiles.color, CONFIG.enemyProjectiles.speed, data.type.damage, data.target);
+}
+
 function updateEnemies(delta) {
   enemies.slice().forEach(enemy => {
     const data = enemy.userData; const targetPosition = data.target === 'player' ? camera.position : tower.position;
-    const toTarget = new THREE.Vector3().subVectors(targetPosition, enemy.position); const distance = toTarget.length(); const direction = toTarget.normalize();
-    enemy.lookAt(enemy.position.x + direction.x, enemy.position.y, enemy.position.z + direction.z);
+    if (data.typeName === 'fast') {
+      updateFastEnemy(enemy, targetPosition, delta);
+      return;
+    }
+    const dx = targetPosition.x - enemy.position.x;
+    const dz = targetPosition.z - enemy.position.z;
+    const heading = Math.atan2(dz, dx);
+    enemy.lookAt(targetPosition.x, enemy.position.y, targetPosition.z);
     const range = data.target === 'player' ? CONFIG.enemyProjectiles.playerRange : CONFIG.enemyProjectiles.towerRange;
-    if (distance > range) enemy.position.addScaledVector(direction, data.type.speed * delta);
-    else { data.attackTimer -= delta; if (data.attackTimer <= 0) { data.attackTimer = data.target === 'player' ? CONFIG.enemyProjectiles.playerCooldown : CONFIG.enemyProjectiles.towerCooldown; const origin = enemy.position.clone().setY(enemy.position.y + data.type.size[1] * .65); createProjectile(origin, targetPosition.clone().sub(origin), CONFIG.enemyProjectiles.color, CONFIG.enemyProjectiles.speed, data.type.damage, data.target); } }
+    const origin = enemy.position.clone().setY(enemy.position.y + data.type.size[1] * .65);
+    if (enemy.position.distanceTo(targetPosition) <= range && !projectileHitsBlocker(origin, targetPosition)) {
+      data.detourTime = 0;
+      fireEnemyProjectile(enemy, targetPosition, delta);
+      return;
+    }
+
+    const step = data.type.speed * delta;
+    data.detourTime = (data.detourTime ?? 0) - delta;
+    if (data.detourTime > 0 && moveEnemyAlong(enemy, data.detourHeading, step)) return;
+    data.detourTime = 0;
+    if (moveEnemyAlong(enemy, heading, step)) return;
+    const detour = moveEnemyAroundObstacle(enemy, heading, step);
+    if (detour !== null) {
+      data.detourHeading = detour;
+      data.detourTime = .4;
+    }
   });
 }
 function hurtPlayer(amount) { player.health = Math.max(0, player.health - amount); events.emit('healthChanged'); if (player.health <= 0) endGame(false, 'Вы погибли.'); }
@@ -249,7 +385,16 @@ function beginGame() { resetScene(); running = true; overlay.classList.add('hidd
 
 function updatePlayer(delta) {
   const direction = new THREE.Vector3(); if (keys.has('KeyW')) direction.z -= 1; if (keys.has('KeyS')) direction.z += 1; if (keys.has('KeyA')) direction.x -= 1; if (keys.has('KeyD')) direction.x += 1;
-  if (direction.lengthSq()) { direction.normalize(); direction.applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw); const next = camera.position.clone().addScaledVector(direction, player.speed * delta); next.x = THREE.MathUtils.clamp(next.x, -CONFIG.arena.limit, CONFIG.arena.limit); next.z = THREE.MathUtils.clamp(next.z, -CONFIG.arena.limit, CONFIG.arena.limit); if (next.distanceTo(tower.position) > CONFIG.tower.keepOutRadius) { camera.position.x = next.x; camera.position.z = next.z; } }
+  if (direction.lengthSq()) {
+    direction.normalize().applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+    const dx = direction.x * player.speed * delta;
+    const dz = direction.z * player.speed * delta;
+    const { radius } = CONFIG.player;
+    if (!moveCharacter(camera.position, dx, dz, radius)) {
+      moveCharacter(camera.position, dx, 0, radius);
+      moveCharacter(camera.position, 0, dz, radius);
+    }
+  }
   player.verticalVelocity -= CONFIG.player.gravity * delta; camera.position.y += player.verticalVelocity * delta;
   if (camera.position.y <= CONFIG.player.height) { camera.position.y = CONFIG.player.height; player.verticalVelocity = 0; player.grounded = true; }
 }

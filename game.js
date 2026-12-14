@@ -4,7 +4,7 @@ const CONFIG = {
   arena: { size: 34, wallHeight: 2, wallThickness: .4, floorHeight: .25, limit: 15.2 },
   camera: { fov: 72, near: .1, far: 100, start: { x: 0, y: 1.65, z: 12 } },
   player: { health: 100, speed: 7, height: 1.65, jumpSpeed: 7.5, gravity: 18 },
-  tower: { health: 500, keepOutRadius: 2.4, projectileHitY: 1.5, projectileHitRadius: 1.6 },
+  tower: { health: 300, keepOutRadius: 2.4, projectileHitY: 1.5, projectileHitRadius: 1.6 },
   weapon: { cooldown: 220, projectileColor: 0xfff0a0, projectileSpeed: 28, damage: 25, spawnOffset: .6 },
   enemyProjectiles: { color: 0xd71932, speed: 10, lifetime: 4, playerRange: 9, towerRange: 11, playerCooldown: 1.1, towerCooldown: 1.35 },
   projectile: { radius: .12, segments: 8 },

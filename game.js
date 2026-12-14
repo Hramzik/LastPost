@@ -172,12 +172,21 @@ function removeProjectile(projectile) { projectilePool.release(projectile); }
 function createProjectile(position, direction, color, speed, damage, target) { return projectilePool.acquire(position, direction, color, speed, damage, target); }
 function randomSpawn() { const side = Math.floor(Math.random() * 4), p = 14.2, spread = THREE.MathUtils.randFloat(-10, 10); return side === 0 ? new THREE.Vector3(-p, 0, spread) : side === 1 ? new THREE.Vector3(p, 0, spread) : side === 2 ? new THREE.Vector3(spread, 0, -p) : new THREE.Vector3(spread, 0, p); }
 function waveComposition(number) { return number === 1 ? ['fast', 'fast', 'fast', 'medium', 'medium'] : number === 2 ? ['fast', 'fast', 'fast', 'fast', 'medium', 'medium', 'medium', 'heavy'] : ['fast', 'fast', 'fast', 'fast', 'fast', 'medium', 'medium', 'medium', 'medium', 'heavy', 'heavy']; }
+const matchTimers = new Set();
+function scheduleMatchTask(task, delay) {
+  const timer = setTimeout(() => {
+    matchTimers.delete(timer);
+    task();
+  }, delay);
+  matchTimers.add(timer);
+}
+
 function showWave(number) { events.emit('waveStarted', number); }
 function startWave(number) {
   stateMachine.transition(GAME_STATES.WAVE, { wave: number });
   wave = number; spawning = true; showWave(number);
   const list = waveComposition(number);
-  list.forEach((type, i) => setTimeout(() => { if (running && !gameEnded) spawnEnemy(type, randomSpawn()); if (i === list.length - 1) spawning = false; }, CONFIG.waves.spawnDelay + i * CONFIG.waves.spawnInterval));
+  list.forEach((type, i) => scheduleMatchTask(() => { if (running && !gameEnded) spawnEnemy(type, randomSpawn()); if (i === list.length - 1) spawning = false; }, CONFIG.waves.spawnDelay + i * CONFIG.waves.spawnInterval));
 }
 function damageEnemy(enemy, amount) { if (!enemy.parent) return; enemy.userData.health -= amount; updateBar(enemy.userData.healthBar, enemy.userData.health / enemy.userData.maxHealth); if (enemy.userData.health <= 0) removeEnemy(enemy); }
 function shoot() {
@@ -381,7 +390,16 @@ function endGame(win, reason) {
   gameEnded = true; stateMachine.transition(win ? GAME_STATES.VICTORY : GAME_STATES.DEFEAT, { reason });
   events.emit('gameEnded', { win, reason }); document.exitPointerLock?.();
 }
-function beginGame() { resetScene(); running = true; overlay.classList.add('hidden'); hud.classList.remove('hidden'); renderer.domElement.requestPointerLock?.(); startWave(1); }
+function beginGame() {
+  matchTimers.forEach(timer => clearTimeout(timer));
+  matchTimers.clear();
+  resetScene();
+  running = true;
+  overlay.classList.add('hidden');
+  hud.classList.remove('hidden');
+  renderer.domElement.requestPointerLock?.();
+  startWave(1);
+}
 
 function updatePlayer(delta) {
   const direction = new THREE.Vector3(); if (keys.has('KeyW')) direction.z -= 1; if (keys.has('KeyS')) direction.z += 1; if (keys.has('KeyA')) direction.x -= 1; if (keys.has('KeyD')) direction.x += 1;
@@ -406,21 +424,42 @@ function animate() {
     if (!spawning && wave > 0 && enemies.length === 0) {
       if (wave < CONFIG.waves.total) {
         if (!stateMachine.is(GAME_STATES.BETWEEN_WAVES)) stateMachine.transition(GAME_STATES.BETWEEN_WAVES);
-        spawning = true; setTimeout(() => startWave(wave + 1), CONFIG.waves.nextWaveDelay);
+        spawning = true; scheduleMatchTask(() => {
+          if (!gameEnded) startWave(wave + 1);
+        }, CONFIG.waves.nextWaveDelay);
       } else if (!stateMachine.is(GAME_STATES.VICTORY)) endGame(true, '');
     }
   }
   renderer.render(scene, camera);
 }
 
-startButton.addEventListener('click', beginGame);
-events.on('waveStarted', number => { waveCounter.textContent = `ВОЛНА ${number}/${CONFIG.waves.total}`; waveMessage.textContent = `ВОЛНА ${number}/${CONFIG.waves.total}`; waveMessage.classList.add('show'); setTimeout(() => waveMessage.classList.remove('show'), CONFIG.waves.messageDuration); });
+startButton.addEventListener('click', () => {
+  if (!gameEnded && !running) beginGame();
+});
+events.on('waveStarted', number => { waveCounter.textContent = `ВОЛНА ${number}/${CONFIG.waves.total}`; waveMessage.textContent = `ВОЛНА ${number}/${CONFIG.waves.total}`; waveMessage.classList.add('show'); scheduleMatchTask(() => waveMessage.classList.remove('show'), CONFIG.waves.messageDuration); });
 events.on('healthChanged', updateHud);
-events.on('gameEnded', ({ win, reason }) => { document.querySelector('.panel h1').textContent = win ? 'ПОБЕДА!' : 'ПОРАЖЕНИЕ'; document.querySelector('.panel p').textContent = win ? 'Пост защищён. Все три волны уничтожены.' : reason; startButton.textContent = 'ИГРАТЬ СНОВА'; overlay.classList.remove('hidden'); });
+events.on('gameEnded', ({ win, reason }) => {
+  document.querySelector('.panel h1').textContent = win ? 'ПОБЕДА!' : 'ПОРАЖЕНИЕ';
+  document.querySelector('.panel p').textContent = win ? 'Пост защищён. Все три волны уничтожены.' : reason;
+  startButton.classList.add('hidden');
+  let restartHint = document.querySelector('#restart-hint');
+  if (!restartHint) {
+    restartHint = document.createElement('p');
+    restartHint.id = 'restart-hint';
+    restartHint.textContent = 'Нажмите R, чтобы сыграть снова';
+    startButton.insertAdjacentElement('afterend', restartHint);
+  }
+  restartHint.classList.remove('hidden');
+  overlay.classList.remove('hidden');
+});
 renderer.domElement.addEventListener('click', () => { if (running && !gameEnded) renderer.domElement.requestPointerLock?.(); });
 document.addEventListener('pointerlockchange', () => { pointerLocked = document.pointerLockElement === renderer.domElement; });
 document.addEventListener('mousemove', e => { if (!pointerLocked || !running || gameEnded) return; yaw -= e.movementX * .0024; pitch -= e.movementY * .0024; pitch = THREE.MathUtils.clamp(pitch, -1.35, 1.35); camera.rotation.set(pitch, yaw, 0, 'YXZ'); });
-document.addEventListener('keydown', e => { keys.add(e.code); if (e.code === 'Space') jump(); if (e.code === 'KeyR' && gameEnded) beginGame(); });
+document.addEventListener('keydown', e => {
+  keys.add(e.code);
+  if (e.code === 'Space') jump();
+  if (e.code === 'KeyR' && gameEnded && !e.repeat) beginGame();
+});
 document.addEventListener('keyup', e => keys.delete(e.code));
 document.addEventListener('mousedown', e => { if (e.button === 0) shoot(); });
 addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });

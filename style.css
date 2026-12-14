@@ -1,0 +1,25 @@
+* { box-sizing: border-box; }
+html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #101419; color: #eef2f4; font-family: Arial, sans-serif; }
+#game { position: fixed; inset: 0; }
+canvas { display: block; }
+.hidden { display: none !important; }
+#hud { position: fixed; inset: 0; pointer-events: none; text-shadow: 0 2px 3px #000; }
+.top-bar { display: flex; align-items: flex-start; justify-content: space-between; padding: 18px 24px; font-size: 13px; font-weight: bold; letter-spacing: 1px; }
+.stat { width: 220px; }
+.stat span { display: block; margin-bottom: 5px; }
+.tower-stat { text-align: right; }
+.bar { height: 14px; border: 2px solid #d5d9db; background: #292d31; border-radius: 4px; overflow: hidden; }
+.bar i { display: block; width: 100%; height: 100%; background: #e33b3b; transition: width .15s ease; }
+#wave-counter { color: #dce5e8; font-size: 18px; }
+#crosshair { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); color: #fff; font-size: 25px; line-height: 1; }
+#wave-message { position: absolute; top: 34%; left: 50%; transform: translate(-50%, -50%); font-size: 42px; font-weight: 900; letter-spacing: 4px; opacity: 0; transition: opacity .25s; }
+#wave-message.show { opacity: 1; }
+#hint { position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%); font-size: 13px; color: #c9d1d4; }
+#overlay { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(5, 8, 11, .72); z-index: 4; }
+.panel { width: min(92vw, 520px); padding: 38px; text-align: center; border: 1px solid #68757b; background: rgba(23, 29, 34, .96); box-shadow: 0 12px 50px #000; }
+h1 { margin: 0 0 14px; font-size: clamp(26px, 5vw, 44px); letter-spacing: 3px; }
+.panel p { color: #cad3d6; margin: 0 0 28px; line-height: 1.5; }
+button { border: 0; padding: 14px 26px; background: #789b79; color: white; font-weight: bold; cursor: pointer; letter-spacing: 1px; }
+button:hover { background: #91b592; }
+.panel small { display: block; margin-top: 18px; color: #879398; }
+@media (max-width: 600px) { .top-bar { padding: 12px; } .stat { width: 29vw; } #wave-counter { font-size: 14px; } #hint { white-space: nowrap; font-size: 10px; } }
